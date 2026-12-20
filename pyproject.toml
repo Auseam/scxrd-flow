@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "scxrd-flow"
+version = "0.2.0"
+requires-python = ">=3.11"
+description = "Local diffraction data processing, refinement trials and review"
+readme = "README.md"
+license = "MIT OR Apache-2.0"
+license-files = ["LICENSE", "LICENSE-MIT", "LICENSE-APACHE", "NOTICE.md"]
+
+[project.scripts]
+scxrd-flow = "scxrd_flow.cli:main"
+
+[project.urls]
+Repository = "https://github.com/Auseam/scxrd-flow"
+
+[project.optional-dependencies]
+review = ["numpy>=1.24", "scipy>=1.10"]
+test = ["pytest>=8", "numpy>=1.24", "scipy>=1.10"]
+
+[tool.setuptools]
+include-package-data = false
+packages = ["scxrd_flow", "scxrd_flow.checks", "scxrd_flow.robustness"]
+package-dir = {"" = "src"}
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
