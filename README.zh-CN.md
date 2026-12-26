@@ -1,6 +1,6 @@
 # SCXRD Flow
 
-[English](README.md) · [运行指南](docs/run.md) · [模拟数据与复现](examples/README.md) · [下载 v0.2.0](https://github.com/Auseam/scxrd-flow/releases/tag/v0.2.0)
+[English](README.md) · [运行指南](docs/run.md) · [模拟数据与复现](examples/README.md) · [稳定版安装包 v0.2.0](https://github.com/Auseam/scxrd-flow/releases/tag/v0.2.0)
 
 从单晶衍射原始帧出发，在本地依次完成定胞、积分、校正、结构求解、精修压力测试与结果比较。流程连接使用者自己安装的 APEX、SAINT、SADABS、SHELXT 和 SHELXL。已有 HKLF 4 反射表时，也可以直接从求解或精修开始。
 
@@ -12,13 +12,20 @@
 
 ```shell
 python -m pip install ".[review]"
+```
+
+然后在仓库外的私有工作目录运行示例。
+
+```shell
 python -m scxrd_flow suite review-example --demo
 python -m scxrd_flow suite review-example --verify
 ```
 
-使用下载的安装包时，第一条命令改用 `python -m pip install "./scxrd_flow-0.2.0-py3-none-any.whl[review]"`。数值示例使用生成数据。可选的原生复核单独读取已完成的工作流。请将运行目录留在本地。
+打开 `review-example/channels/review.md`，查看预测与观测的均值、差值和相对差值。CSV 保留逐组数值和不确定度。每个分支各有两张 SVG，分别用于检查完整数据以及所有分支共有的观测。核验时程序从输入重算并逐份比对这些文件。
 
-## 不装仪器软件，先试跑流程
+另可运行 `python -m scxrd_flow screen spot-example --demo`，用模拟寻峰表试用[跨扫描重复偏移初筛](docs/screen.md)。这些新功能位于 `main` 分支（0.3.0.dev0）。旧复核目录请用 v0.2.0 和[对应指南](https://github.com/Auseam/scxrd-flow/blob/v0.2.0/docs/robustness.md)核验。请将运行目录留在本地。
+
+## 不装仪器软件，先试跑稳定版流程
 
 下载 [Python 安装包](https://github.com/Auseam/scxrd-flow/releases/download/v0.2.0/scxrd_flow-0.2.0-py3-none-any.whl) 到当前目录。在 Python 3.11 或更高版本的环境中运行
 

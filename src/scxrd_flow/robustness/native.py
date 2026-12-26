@@ -282,9 +282,8 @@ def replay(root, base, tools, axis, main):
     return {"trials": result, "failed": failed}
 
 
-def supplement(root, run, tools, axis, scaling=None):
-    """Compare existing native outputs, optionally carrying out new refits."""
-    outside(root, run)
+def review_inputs(run):
+    """Reopen a completed run without invoking any programs."""
     steps, info, plan, stage = workflow.context(run)
     require(stage == "human_review" and not info["simulated"], "Need completed native workflow")
     last = run/f"step-{len(steps)-1:02d}.json"
@@ -312,6 +311,70 @@ def supplement(root, run, tools, axis, scaling=None):
         native = comparison["native"]
         require(all(native[k] == entry["metrics"][k] for k in native), "Metrics differ from listing")
         entry.update(common=comparison["common"], different_values=comparison["different_measured_or_sigma"])
+    return steps, info, plan, receipt, folders, entries
+
+
+def channel_views(folders, entries, receipt, files):
+    """Use only observed rows with a literal partner, consistently ordered across trials."""
+    from . import channels, channel_report
+
+    series = {}
+    provenance = {"source_receipt": receipt, "order": "negative then positive lexicographically",
+                  "branches": {}}
+    for i, (folder, entry) in enumerate(zip(folders, entries, strict=True)):
+        name = "baseline" if i == 0 else f"trial-{i:02}"
+        bound = entry["same_stem_files"]
+        require(set(bound) == {"ins", "res", "hkl", "fcf", "lst"} and
+                all(digest(folder/("model."+ext)) == value for ext, value in bound.items()),
+                "Local source set has changed")
+        # Treat a zero initial value as an active control. Use both values and
+        # errors as printed in this branch. Never change the sign of a model alone.
+        controls = {}
+        for ext, key in (("ins", "input_controls"), ("res", "output_controls")):
+            text = file(folder/("model."+ext)).read_text(encoding="latin-1")
+            cards = dict(engine.active(text))
+            require(stamp(cards) == stamp(entry[key]), "Different active controls")
+            controls[ext] = cards["EXTI"]
+        require(len(controls["ins"]) == len(controls["res"]) <= 1, "Correction readback differs")
+        values = analysis.reflections(folder/"model.fcf")
+        indices = {h for h, row in values.items() if row[3] == "o"}
+        rows = {}
+        for h in sorted(indices):
+            other = tuple(-v for v in h)
+            if h > (0, 0, 0) and other in indices:
+                key = "_".join(map(str, h))
+                rows[key] = channels.pair(key, (*values[other][:3], "_".join(map(str, other)), []),
+                                         (*values[h][:3], key, []))
+        series[name] = rows
+        provenance["branches"][name] = dict(files=bound, correction=controls,
+                                             unmatched=len(indices)-2*len(rows))
+    return channel_report.build(series, provenance, files)
+
+
+def verify_channels(source, result, files):
+    steps, info, _, receipt, folders, entries = review_inputs(source)
+    acquisition = acquisition_metadata(steps) if info["from_frames"] else None
+    require(result["generated_example"] is info["generated_example"] and
+            stamp(result["acquisition"]) == stamp(acquisition) and
+            result["replay"] is None and result["scaling"] is None,
+            "Native review provenance differs")
+    require(receipt == result["source_receipt"] and stamp(entries) == stamp(result["comparisons"]),
+            "Native review belongs to another source")
+    summary = channel_views(folders, entries, receipt, files)
+    require(workflow.context(source)[0] == steps and
+            digest(source/f"step-{len(steps)-1:02d}.json") == receipt, "Workflow changed")
+    require(stamp(summary) == stamp(result["channels"]), "Native channel summary differs")
+
+
+def supplement(root, run, tools, axis, scaling=None, *, files=None):
+    """Compare existing native outputs, optionally carrying out new refits."""
+    require(files is None or (axis is None and scaling is None and tools is None),
+            "Use a separate review for new native trials")
+    outside(root, run)
+    steps, info, plan, receipt, folders, entries = review_inputs(run)
+    baseline = folders[0]
+    last = run/f"step-{len(steps)-1:02d}.json"
+    views = channel_views(folders, entries, receipt, files) if files is not None else None
     root.mkdir()
     trials = replay(root, baseline, tools, axis, entries[0]) if axis is not None else None
     alternate = None
@@ -320,10 +383,11 @@ def supplement(root, run, tools, axis, scaling=None):
         alternate = rescale(root, steps, plan, tools, scaling)
     acquisition = acquisition_metadata(steps) if info["from_frames"] else None
     require(workflow.context(run)[0] == steps and digest(last) == receipt, "Workflow changed")
-    return {"kind": "native_supplement", "generated_example": info["generated_example"],
+    return {"schema": 2, "channels": views, "kind": "native_supplement", "generated_example": info["generated_example"],
             "native": True, "source_receipt": receipt, "comparisons": entries, "replay": trials,
             "acquisition": acquisition, "scaling": alternate,
-            "complete_as_planned": (trials is None or not trials["failed"]) and
+            "complete_as_planned": (views is None or not views["indeterminate"]) and
+                                   (trials is None or not trials["failed"]) and
                                    (alternate is None or alternate["status"] == "executed"),
             "decision": "human_review"}
 

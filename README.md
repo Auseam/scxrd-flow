@@ -1,6 +1,6 @@
 # SCXRD Flow
 
-[简体中文](README.zh-CN.md) · [Run guide](docs/run.md) · [Generated data](examples/README.md) · [Download v0.2.0](https://github.com/Auseam/scxrd-flow/releases/tag/v0.2.0)
+[简体中文](README.zh-CN.md) · [Run guide](docs/run.md) · [Generated data](examples/README.md) · [Stable wheel v0.2.0](https://github.com/Auseam/scxrd-flow/releases/tag/v0.2.0)
 
 Local, reviewable processing from diffraction frames to a set of refinement trials. Use a separately installed APEX environment for indexing, SAINT integration and SADABS scaling. Continue with SHELXT, SHELXL and an analysis of the indices shared by the fits. Already have a reflection table? Start at HKLF 4.
 
@@ -12,13 +12,20 @@ The [review guide](docs/robustness.md) covers scan health, model refits, influen
 
 ```shell
 python -m pip install ".[review]"
+```
+
+From a private working directory outside the checkout, run the example.
+
+```shell
 python -m scxrd_flow suite review-example --demo
 python -m scxrd_flow suite review-example --verify
 ```
 
-For a wheel install, use `python -m pip install "./scxrd_flow-0.2.0-py3-none-any.whl[review]"` for the first command. The numerical example uses generated observations. The optional native supplement reads a separate completed workflow. Keep both run directories private.
+Open `review-example/channels/review.md` to compare observed and predicted means, differences and ratios. The CSV files retain the original groups and their uncertainties. Each SVG shows one branch on its own support or on exactly the same groups as every other branch. Verification rebuilds the evidence from the supplied input.
 
-## Try it without instrument software
+The [experimental spot screen](docs/screen.md) looks for repeatable offsets across scans. To try it with generated data, run `python -m scxrd_flow screen spot-example --demo`. These additions are on `main` (0.3.0.dev0). Use the [previous guide](https://github.com/Auseam/scxrd-flow/blob/v0.2.0/docs/robustness.md) and v0.2.0 software to check older review folders. Keep all run folders private.
+
+## Try the stable workflow without instrument software
 
 Download the [Python wheel](https://github.com/Auseam/scxrd-flow/releases/download/v0.2.0/scxrd_flow-0.2.0-py3-none-any.whl) into the current directory. Use Python 3.11+ in an environment of your choice.
 

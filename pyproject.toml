@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "scxrd-flow"
-version = "0.2.0"
+version = "0.3.0.dev0"
 requires-python = ">=3.11"
 description = "Local diffraction data processing, refinement trials and review"
 readme = "README.md"

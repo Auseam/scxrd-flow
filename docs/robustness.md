@@ -36,9 +36,9 @@ Run in a private work area after installation. Each calculation needs a new outp
 | 13 | What moves after recalibration? | Same ordered readings, one changed setting, full and common comparisons | 单因素重校正再拟合，核对数据范围 |
 | 14 | What still needs checking? | Missing evidence, flags, alternative models | 汇总不确定性和待复核项，不自动定案 |
 
-`result.json` stores numerical evidence. `executed` means evidence was produced. `not_triggered` is reserved for an explicit plan exclusion in stages 11–13. An `incomplete` stage makes the command exit unsuccessfully. Invalid input or a failed essential fit can stop the run before a report exists. `--verify` compares file digests with a local receipt and checks key status fields. Retain the original receipt separately for comparison. This check cannot authenticate an edited folder and a replaced receipt.
+`result.json` stores numerical evidence. `executed` means evidence was produced. `not_triggered` is reserved for an explicit plan exclusion in stages 11–13. An `incomplete` stage makes the command exit unsuccessfully. Invalid input or a failed essential fit can stop the run before a report exists. `--verify` checks the local receipt. For observation reviews it also recomputes the result from the saved input and compares each CSV, SVG and report byte for byte. Use the same numerical environment for replay. Older reviews require their original software. Retain the original receipt separately for comparison. This check cannot authenticate an edited folder and a replaced receipt.
 
-`executed` 只说明有计算记录。11 至 13 阶段可在计划里逐项关闭，结果写明未触发。计划要求的证据不齐会标为 `incomplete` 并返回失败。核心输入或拟合无效可直接中止。回执用于发现文件变化，回执与文件同时被改写时无法证明来源。建议将原回执独立保存。
+`executed` 只说明有计算记录。11 至 13 阶段可在计划里逐项关闭，结果写明未触发。计划要求的证据不齐会标为 `incomplete` 并返回失败。核心输入或拟合无效可直接中止。数值复核会重算并逐份回验图表和报告，请保留原数值环境。旧目录需用原版本检查。回执用于发现文件变化，回执与文件同时被改写时无法证明来源。建议将原回执独立保存。
 
 ## Numeric input · 数值表约定
 
@@ -60,6 +60,37 @@ The group estimator fits channel differences relative to the first template with
 The leverage screen uses 4 divided by the group count and the outlier screen uses three reported errors. Threshold comparisons use the absolute difference in template contrast divided by paired error. The response sweep preserves the two-channel total. The scan-offset trial adds 1.5 to each raw reading of the lowest contributing scan ID and propagates its exact weight. Other changes include a global multiplier, a constant difference offset, a channel-dependent shift and independent template changes. These settings are illustrative. They do not estimate actual calibration error.
 
 全表拟合会重估尺度和衰减。成组拟合采用给定参考，另估截距。稳健区间采用近似似然比并限定到预设范围，原始估计不截断。区间取决于误差假设，不能消除共享误差。删组、重采样和共同子集都复用了同一份输入。模拟恢复率不代表真实实验性能。截面图仅描述已采样的网格，离散投影使用相对单位。
+
+## Ordered channels · 成组观测图表
+
+In a new observation review, open `channels/review.md`. For each branch, compare `full` (every complete group in that branch) with `shared` (exactly the same ordered group IDs across all branches). Each CSV retains every eligible group and both source rows. Check `summary.json` for regressions, group counts, missing information, source digests and exclusions. At stages 7 and 9 the workflow records the baseline and matched views. Stage 14 still ends with a human decision.
+
+打开 `channels/review.md` 查看各分支的图表。先比较同一分支的完整组和共同组，再比较不同分支在完全相同的组上的变化。CSV 保留完整配对、来源行和两侧数值。汇总文件记录每个视图的拟合、分组、排除原因及来源。第 7 和第 9 阶段纳入检查，第 14 阶段仍由人工判断。
+
+- Each branch uses its own predictions, observations and errors. The mean is half the sum. The difference is channel 1 minus channel 0. For independent errors the variance of the difference is the sum of the variances and the mean has one quarter of that variance. The covariance is half the difference of the two variances in the same order.
+- Plot panels show linear and log means, differences, differences alongside twice the mean, differences divided by means, and residuals. Log axes require positive values. Green points require both doubled means to fit inside the displayed difference range. Only the ratio requires a positive predicted mean and an observed mean strictly above 1% of the largest observed mean and above zero. Its uncertainty uses derivatives with respect to both original channels.
+- Discrepancy is the absolute residual sum divided by the sum of absolute observations. A zero denominator gives `null`. The weak group has observed mean below the largest absolute observed difference. This definition is independent of the plot window.
+- The mean and difference each have an inverse-variance fit with a free intercept. Standard errors use the fitted residual scale. The slopes describe model agreement and differ from the response estimate in stage 8. The shared view refits these lines on matched rows, keeping the original branch predictions. A leverage above 4/n or an absolute standardized residual above 3 flags a group. The CSV records the change in slope on leaving it out. No flagged row is automatically removed.
+- A fit with fewer than four groups, inadequate predictor range or a singular deletion cannot establish stability. Missing evidence is reported. Large previews sample each color separately. Use CSV for full counts.
+
+均值取两通道之和的一半，差值固定为通道 1 减通道 0。比值用两侧误差传播，保留均值与差值的相关项。比值和对数图的筛选只影响对应统计和显示。两次加权直线拟合均保留截距，斜率用于检查预测与观测的一致性。高杠杆组及较大标准化残差会被标记并保留。分母为零时报空，支持不足时不能认定结果稳定。大样本图分颜色抽样，完整记录以 CSV 为准。
+
+### Native ordered rows · 原生有序观测
+
+For an existing native run whose LIST 4 files contain separate observed rows at opposite indices, add `--channels` to a read-only review. The ordinary generated HKL example has no such coverage. Use `suite --demo` for a complete numeric example.
+
+~~~shell
+python -m scxrd_flow suite paired-check --run completed-run --channels
+python -m scxrd_flow suite paired-check --verify --source-run completed-run
+~~~
+
+The first channel uses the lexicographically negative index, the second its positive counterpart. Only literal matches with status `o` are used. There is no symmetry expansion or search for a better order. Each baseline and stress trial must have a consistent local file set, the same input HKL, the same program identity and the planned instructions. An active EXTI control, including a zero starting value, is recorded on input and output. Each branch keeps its printed values and errors together. No correction is inferred from raw intensities. Inspect the basis and processing history yourself.
+
+This mode covers only the completed baseline and original stress trials. Run any additional axis or scaling trials separately. A missing or indeterminate comparison makes a requested channel review incomplete. Source files are required for native channel verification. Neither verification nor screening reruns the external programs.
+
+若已完成的原生流程在 LIST 4 中保留相反指数的独立观测，可用上方命令做只读复核。按字典序固定通道方向，仅采用状态为 `o` 的字面配对，不做对称扩展。逐分支核对同名输入输出、程序标识、对照计划和消光控制。每个分支保留自身打印的观测值与误差，程序不从原始强度推断校正。请自行复核坐标基准与处理历史。
+
+该模式只覆盖基准和原计划中的对照。另加的参数或缩放试验须单独运行。缺少可用配对会使所请求的检查不完整。随附的普通 HKL 示例没有这类配对，可用 `suite --demo` 体验完整数值流程。原生图表核验要提供原运行目录，核验不会启动外部软件。
 
 ## Native supplement · 原生补充复核
 

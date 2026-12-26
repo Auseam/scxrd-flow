@@ -2,7 +2,7 @@
 
 import numpy as np
 from ..records import Stop, require, save, read, digest, file, inventory
-from . import observed as obs, models as model, estimates as est
+from . import observed as obs, models as model, estimates as est, channels, channel_report
 
 
 def scan_trials(t, r, f, power, baseline):
@@ -23,12 +23,12 @@ def scan_trials(t, r, f, power, baseline):
     return rows
 
 
-def evaluate(d, generated=False):
+def evaluate(d, generated=False, *, files=None):
     with np.errstate(over="raise", divide="raise", invalid="raise", under="ignore"):
-        return _evaluate(d, generated)
+        return _evaluate(d, generated, files)
 
 
-def _evaluate(d, generated):
+def _evaluate(d, generated, files):
     original = obs.stamp(d)
     t, r, f = obs.validate(d)
     p, ref = d["plan"], d["reference"]
@@ -76,17 +76,21 @@ def _evaluate(d, generated):
         flags.append("check_nuisance_parameters")
     record("residual_projection", model.map_summary(t, reduced, baseline))
 
-    def compare(**control):
+    series = {"baseline": channels.observation_rows(t, reduced, baseline)}
+
+    def compare(name, **control):
         solution = model.fit(t, reduced, **control)
+        series[name] = channels.observation_rows(t, reduced, solution)
         result = solution[0]
         return {"changed": next(iter(control)), "fit": result,
                 "delta": result["estimate"]-m["estimate"],
                 "same_mask": m["support"] == result["support"],
                 "projection": model.map_summary(t, reduced, solution)}
 
-    variants = [compare(weight=p["weight"]), compare(saturation=p["saturation"])]
+    variants = [compare("weight", weight=p["weight"]),
+                compare("saturation", saturation=p["saturation"])]
     record("one_factor_refits", {"cases": variants})
-    cuts = [compare(limit=v) for v in p["cuts"]]
+    cuts = [compare(f"cut-{i:02}", limit=v) for i, v in enumerate(p["cuts"], 1)]
     masks = len({row["fit"]["support"] for row in cuts})
     if masks < len(cuts):
         flags.append("duplicate_support")
@@ -123,7 +127,9 @@ def _evaluate(d, generated):
                      and np.allclose(alternate["sigma"], reduced["sigma"], atol=1e-12, rtol=1e-12)),
                 "Calibration had no effect")
         other = model.fit(t, alternate)
-        shared = est.common([group, est.pairs(t, alternate, ref)])
+        alternate_group = est.pairs(t, alternate, ref)
+        shared = est.common([group, alternate_group])
+        series["calibration"] = channels.observation_rows(t, alternate, other)
         a, b = [row["common"]["estimate"] for row in shared["fits"]]
         delta = other[0]["estimate"]-m["estimate"]
         if abs(delta) > m["standard_error"] or abs(b-a) > stability["gaussian"]["standard_error"]:
@@ -134,6 +140,16 @@ def _evaluate(d, generated):
                 "residual_projection": model.map_summary(t, alternate, other)}
 
     conditional("calibration_replay", "calibration", calibrate)
+    views = channel_report.build(series, {"input_digest": original, "order": [0, 1]}, files)
+    require(views["shared_digest"] == obs.stamp(overlap["ids"]),
+            "Channel intersection differs from the matched fit")
+    stats["channels"] = views["baseline"]
+    entries[8]["results"]["channel_views"] = views["views"]
+    if any(fit.get("flagged") for fit in views["baseline"]["fits"].values()):
+        flags.append("inspect_channel_residuals")
+    for name in views["indeterminate"]:
+        stage = 7 if name == "baseline-full" else 9
+        entries[stage-1]["status"] = "incomplete"
     if entries[10]["results"].get("minimum_on_edge"):
         flags.append("grid_edge")
     missing = [row["id"] for row in entries if row["status"] == "incomplete"]
@@ -151,27 +167,32 @@ def _evaluate(d, generated):
                                               "independent replication"],
                       "next_action": "inspect flags, source records and alternative models",
                       "decision": "human_review"})
-    return {"schema": 1, "kind": "observation_model", "synthetic_declared": d["synthetic"],
+    return {"schema": 2, "kind": "observation_model", "channels": views,
+            "synthetic_declared": d["synthetic"],
             "generated_here": generated, "input_digest": original, "native": False,
             "stages": entries, "complete_as_planned": not missing, "decision": "human_review"}
 
 
 def seal(folder, result):
     save(folder / "result.json", result)
-    save(folder / "receipt.json", {"files": inventory(folder), "schema": 1})
+    save(folder / "receipt.json", {"files": inventory(folder), "schema": 2})
 
 
-def verify(folder):
+def verify(folder, source_run=None):
     receipt = read(file(folder / "receipt.json"))
     contents = inventory(folder)
     contents.pop("receipt.json")
-    require(receipt == {"files": contents, "schema": 1}, "Review files changed")
+    require(isinstance(receipt, dict) and receipt.get("schema") == 2, "Use the original software for an older review")
+    require(receipt == {"files": contents, "schema": 2}, "Review files changed")
     result = read(file(folder / "result.json"))
     require(result["kind"] in ("observation_model", "native_supplement") and
             result["decision"] == "human_review" and
             result["native"] is (result["kind"] == "native_supplement"),
             "Unexpected review type")
+    require(result["schema"] == 2, "Different review version")
+    files = {}
     if result["kind"] == "observation_model":
+        require(source_run is None, "An observation review takes no native source")
         source = read(file(folder / "input.json"))
         require(obs.stamp(source) == result["input_digest"], "Input differs from review")
         require([r["id"] for r in result["stages"]] == list(range(1, 15)),
@@ -181,6 +202,8 @@ def verify(folder):
                     for row in result["stages"]), "Unexpected stage status")
         incomplete = [row["id"] for row in result["stages"] if row["status"] == "incomplete"]
         require(incomplete == result["stages"][-1]["results"]["missing"], "Missing stage mismatch")
+        expected = evaluate(source, result["generated_here"], files=files)
+        require(obs.stamp(expected) == obs.stamp(result), "Observation review does not reproduce")
     else:
         require(result["comparisons"] and result["source_receipt"], "Missing workflow evidence")
         replay = result["replay"]
@@ -188,24 +211,41 @@ def verify(folder):
             failures = [[row["kind"], row["index"]] for row in replay["trials"]
                         if row["status"] != "executed"]
             require(failures == replay["failed"], "Unreported failed refit")
-        incomplete = ((replay and replay["failed"]) or
+        if result["channels"] is not None:
+            from .native import verify_channels
+            require(source_run is not None, "Provide --source-run to check local channel evidence")
+            verify_channels(source_run, result, files)
+        else:
+            require(source_run is None, "No local channel evidence was requested")
+        incomplete = ((result["channels"] and result["channels"]["indeterminate"]) or
+                      (replay and replay["failed"]) or
                       (result["scaling"] and result["scaling"]["status"] != "executed"))
     require(result["complete_as_planned"] is (not incomplete), "Review state mismatch")
+    if files:
+        channel_report.deliver(folder, files, verify=True)
+    else:
+        require(not (folder/"channels").exists(), "Unexpected channel evidence")
+    require(receipt["files"] == {k: v for k, v in inventory(folder).items() if k != "receipt.json"}
+            and read(file(folder/"receipt.json")) == receipt, "Review changed during replay")
     return result
 
 
 def execute(args):
     root = args.directory.absolute()
+    require(not args.channels or (args.run and args.tools is None and args.axis is None and
+                                  args.scaling is None), "Use --channels only with --run alone")
+    require(not args.source_run or args.verify, "Use --source-run only with --verify")
+    files = {}
     if args.verify:
         require(not args.tools and not args.axis and args.scaling is None and args.seed is None, "Verification is read only")
-        result = verify(root)
+        result = verify(root, args.source_run)
     elif args.run:
         from .native import supplement
         require(args.seed is None and bool(args.tools) == (args.axis is not None or args.scaling is not None),
                 "Use a tool file and a trial plan together for new native refits")
         result = supplement(root, args.run.absolute(), read(args.tools) if args.tools else None,
-                            read(args.axis) if args.axis else None, args.scaling)
-        seal(root, result)
+                            read(args.axis) if args.axis else None, args.scaling,
+                            files=files if args.channels else None)
     else:
         require(not args.tools and not args.axis and args.scaling is None and (args.demo or args.seed is None),
                 "Unexpected setting for an observation review")
@@ -214,12 +254,17 @@ def execute(args):
         else:
             before = digest(args.input)
             d = read(args.input)
-        result = evaluate(d, args.demo)
+        result = evaluate(d, args.demo, files=files)
         if args.input:
             require(digest(args.input) == before, "Input changed during review")
         root.mkdir()
         save(root / "input.json", d)
+    if not args.verify:
+        if files:
+            channel_report.deliver(root, files)
         seal(root, result)
+    if result["channels"]:
+        print("Channel report: channels/review.md | shared groups:", result["channels"]["shared_count"])
     if result["kind"] == "observation_model":
         print("GENERATED" if result["generated_here"] else "SUPPLIED", "OBSERVATION MODEL")
         for row in result["stages"]:

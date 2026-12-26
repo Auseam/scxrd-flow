@@ -19,6 +19,7 @@ def arguments(argv):
     commands = parser.add_subparsers(dest="cmd", required=True)
     for name, help_text in (
         ("suite", "Run or verify a post-fit robustness review"),
+        ("screen", "Screen indexed spot positions from a completed integration"),
         ("demo", "Trace a complete simulation in a new folder"),
         ("template", "Write empty local tool and plan templates"),
         ("doctor", "Check local executables and APEX imports"),
@@ -28,12 +29,21 @@ def arguments(argv):
     ):
         p = commands.add_parser(name, help=help_text, allow_abbrev=False)
         p.add_argument("directory", type=Path)
+        if name == "screen":
+            choice = p.add_mutually_exclusive_group(required=True)
+            choice.add_argument("--demo", action="store_true")
+            choice.add_argument("--run", type=Path, help="workflow after integration")
+            choice.add_argument("--verify", action="store_true")
+            p.add_argument("--source-run", type=Path, help="original run for verification")
+            p.add_argument("--receipt-sha256", help="independently retained step-01.json digest")
         if name == "suite":
             choice = p.add_mutually_exclusive_group(required=True)
             choice.add_argument("--demo", action="store_true")
             choice.add_argument("--input", type=Path, help="numeric observation JSON")
             choice.add_argument("--verify", action="store_true")
             choice.add_argument("--run", type=Path, help="completed native workflow")
+            p.add_argument("--channels", action="store_true", help="require ordered native pairs")
+            p.add_argument("--source-run", type=Path, help="original run for native channel verification")
             p.add_argument("--tools", type=Path, help="local executable settings")
             p.add_argument("--scaling", help="alternative setting for a same-basis frame run")
             p.add_argument("--axis", type=Path, help="new isolated native trials")
@@ -60,6 +70,13 @@ def arguments(argv):
 
 def dispatch(args):
     root = args.directory.absolute()
+    if args.cmd == "screen":
+        try:
+            from .robustness.spots import execute
+        except ImportError as exc:
+            raise Stop("Install the review extra to use screen") from exc
+        execute(args)
+        return
     if args.cmd == "suite":
         try:
             from .robustness.suite import execute
